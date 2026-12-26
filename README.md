@@ -3,5 +3,5 @@
 Application de téléphonie multi-interfaces (Desktop, Mobile, CarPlay).
 
 - `main` : version stable de lancement (`v1.0.0`)
-- `uat/v1.0.0-rc` : recette / pré-production
-- `dev/R504-v1.0.0` : intégration des développements
+- `uat/v1.0.0` : recette / pré-production
+- `dev/v1.0.0` : intégration des développements
