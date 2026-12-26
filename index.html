@@ -1,0 +1,1351 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Téléphonie R.504 - Application Multi-Interfaces</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            telecom: {
+              50: '#f0f9ff',
+              500: '#0284c7',
+              600: '#0369a1',
+              700: '#075985',
+              900: '#0c4a6e',
+            },
+            carplay: {
+              bg: '#0f172a',
+              card: '#1e293b',
+              accent: '#38bdf8'
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- React & ReactDOM CDN -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  
+  <!-- Babel compiler -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+  <style>
+    /* Inter font & Custom scrollbars */
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
+    
+    body {
+      font-family: 'Inter', sans-serif;
+      user-select: none;
+    }
+    
+    .font-mono-code {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(0,0,0,0.1);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(100,116,139,0.5);
+      border-radius: 4px;
+    }
+
+    /* Pulse animation for active call */
+    @keyframes pulse-ring {
+      0% { transform: scale(0.95); opacity: 0.8; }
+      50% { transform: scale(1.05); opacity: 0.4; }
+      100% { transform: scale(0.95); opacity: 0.8; }
+    }
+    .call-pulse {
+      animation: pulse-ring 2s infinite ease-in-out;
+    }
+  </style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen antialiased selection:bg-sky-500 selection:text-white">
+  
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useMemo } = React;
+
+    // --- SYNTHÉTISEUR AUDIO WEBAUDIO (Tonalités DTMF & Sonneries) ---
+    const playAudioTone = (type, key = '') => {
+      try {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContext) return;
+        const ctx = new AudioContext();
+
+        if (type === 'dtmf') {
+          const dtmfFreqs = {
+            '1': [697, 1209], '2': [697, 1336], '3': [697, 1477],
+            '4': [770, 1209], '5': [770, 1336], '6': [770, 1477],
+            '7': [852, 1209], '8': [852, 1336], '9': [852, 1477],
+            '*': [941, 1209], '0': [941, 1336], '#': [941, 1477],
+            '+': [941, 1336]
+          };
+          const freqs = dtmfFreqs[key] || [800, 1200];
+          const osc1 = ctx.createOscillator();
+          const osc2 = ctx.createOscillator();
+          const gain = ctx.createGain();
+
+          osc1.frequency.value = freqs[0];
+          osc2.frequency.value = freqs[1];
+          gain.gain.value = 0.08;
+
+          osc1.connect(gain);
+          osc2.connect(gain);
+          gain.connect(ctx.destination);
+
+          osc1.start();
+          osc2.start();
+          setTimeout(() => {
+            osc1.stop();
+            osc2.stop();
+            ctx.close();
+          }, 120);
+        } else if (type === 'blocked') {
+          // Sonnerie d'erreur / rejet
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(220, ctx.currentTime);
+          gain.gain.setValueAtTime(0.15, ctx.currentTime);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          setTimeout(() => { osc.stop(); ctx.close(); }, 400);
+        } else if (type === 'endCall') {
+          // Bip fin d'appel
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.frequency.setValueAtTime(440, ctx.currentTime);
+          gain.gain.setValueAtTime(0.1, ctx.currentTime);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          setTimeout(() => { osc.stop(); ctx.close(); }, 250);
+        }
+      } catch (e) {
+        console.warn("Audio Context pas encore déverrouillé par l'interaction utilisateur", e);
+      }
+    };
+
+    // --- DONNÉES INITIALES MOCK Conformes à R.504 ---
+    const INITIAL_CONTACTS = [
+      { id: '1', name: 'Marie Dupont', number: '+33 6 12 34 56 78', company: 'Direction Tech', favorite: true, avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150' },
+      { id: '2', name: 'Jean Martin', number: '+33 7 98 76 54 32', company: 'Support Infrastructure', favorite: true, avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150' },
+      { id: '3', name: 'Sophie Bernard', number: '01 42 68 55 00', company: 'Services RH', favorite: false, avatar: 'https://images.unsplash.com/photo-1438761681033-6461ffad8d80?w=150' },
+      { id: '4', name: 'Thomas Dubois', number: '+33 6 55 44 33 22', company: 'Chef de Projet R.504', favorite: false, avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150' },
+      { id: '5', name: 'Service Clientèle', number: '3631', company: 'Standard Interne', favorite: true, avatar: null }
+    ];
+
+    const INITIAL_BLACKLIST = [
+      { id: 'b1', number: '+33 8 99 00 11 22', reason: 'Démarchage agressif', dateAdded: '01/11/2026 10:15:30' },
+      { id: 'b2', number: '08 92 00 00 00', reason: 'Spam vocal (Ping Call)', dateAdded: '02/11/2026 16:40:12' }
+    ];
+
+    const INITIAL_HISTORY = [
+      { id: 'h1', name: 'Marie Dupont', number: '+33 6 12 34 56 78', type: 'outgoing', timestamp: '03/11/2026 14:20:15', duration: '02:45' },
+      { id: 'h2', name: 'Inconnu', number: '+33 8 99 00 11 22', type: 'blocked', timestamp: '03/11/2026 11:05:00', duration: '00:00' },
+      { id: 'h3', name: 'Jean Martin', number: '+33 7 98 76 54 32', type: 'incoming', timestamp: '02/11/2026 09:12:44', duration: '05:12' },
+      { id: 'h4', name: 'Thomas Dubois', number: '+33 6 55 44 33 22', type: 'missed', timestamp: '01/11/2026 18:30:10', duration: '00:00' }
+    ];
+
+    // Utilitaire de formatage de la date (JJ/MM/AAAA HH:mm:ss)
+    const formatTimestamp = (date = new Date()) => {
+      const pad = (n) => n.toString().padStart(2, '0');
+      const day = pad(date.getDate());
+      const month = pad(date.getMonth() + 1);
+      const year = date.getFullYear();
+      const hours = pad(date.getHours());
+      const minutes = pad(date.getMinutes());
+      const seconds = pad(date.getSeconds());
+      return `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
+    };
+
+    // Nettoyage de numéro pour comparaison
+    const cleanPhone = (str) => str.replace(/[^0-9+]/g, '');
+
+    // Validation du format téléphonique
+    const isValidPhone = (num) => {
+      const cleaned = cleanPhone(num);
+      return cleaned.length >= 3 && /^\+?[0-9]{3,15}$/.test(cleaned);
+    };
+
+    // --- COMPOSANT PRINCIPAL ---
+    function App() {
+      // 1. Versionning & Environnement (R.504) - Format V.X.Y.Z
+      const [version] = useState({ major: 1, feature: 0, patch: 0 }); // V.1.0.0
+      const [environment, setEnvironment] = useState('dev'); // 'dev' | 'uat' | 'main'
+      
+      // Mode d'affichage Interface
+      const [viewMode, setViewMode] = useState('desktop'); // 'desktop' | 'mobile' | 'car'
+      
+      // Onglet actif (Web/Mobile)
+      const [activeTab, setActiveTab] = useState('dialer'); // 'dialer' | 'contacts' | 'history' | 'blacklist' | 'specs'
+
+      // Application States
+      const [dialedNumber, setDialedNumber] = useState('');
+      const [contacts, setContacts] = useState(INITIAL_CONTACTS);
+      const [blacklist, setBlacklist] = useState(INITIAL_BLACKLIST);
+      const [history, setHistory] = useState(INITIAL_HISTORY);
+
+      // System Toast / Notification state
+      const [toast, setToast] = useState(null);
+
+      // Active Call State
+      const [activeCall, setActiveCall] = useState(null); 
+      // null OU { number, name, status: 'dialing'|'connected'|'ended'|'blocked', startTime, seconds: 0, isMuted: false, isSpeaker: false }
+
+      // Formulaires
+      const [newContact, setNewContact] = useState({ name: '', number: '', company: '' });
+      const [newBlacklist, setNewBlacklist] = useState({ number: '', reason: '' });
+
+      // Afficher une notification système
+      const showToast = (message, type = 'info') => {
+        setToast({ message, type });
+        setTimeout(() => setToast(null), 4000);
+      };
+
+      // Timer pour appel connecté
+      useEffect(() => {
+        let interval = null;
+        if (activeCall && activeCall.status === 'connected') {
+          interval = setInterval(() => {
+            setActiveCall(prev => prev ? { ...prev, seconds: prev.seconds + 1 } : null);
+          }, 1000);
+        }
+        return () => clearInterval(interval);
+      }, [activeCall?.status]);
+
+      // --- LOGIQUE METIER (CONTRAINTES R.504) ---
+
+      // Autocomplétion dynamique
+      const autoCompleteResults = useMemo(() => {
+        if (!dialedNumber || dialedNumber.trim() === '') return [];
+        const queryClean = cleanPhone(dialedNumber);
+        const queryText = dialedNumber.toLowerCase();
+
+        return contacts.filter(c => {
+          const matchNum = cleanPhone(c.number).includes(queryClean);
+          const matchName = c.name.toLowerCase().includes(queryText);
+          return matchNum || matchName;
+        });
+      }, [dialedNumber, contacts]);
+
+      // Lancer un appel avec contrôle Blacklist
+      const handleStartCall = (targetNum, targetName = null) => {
+        const numToCall = targetNum || dialedNumber;
+        
+        if (!numToCall || numToCall.trim() === '') {
+          showToast("Veuillez saisir ou composer un numéro.", "warning");
+          return;
+        }
+
+        const cleanedTarget = cleanPhone(numToCall);
+
+        // RECHERCHE EN BLACKLIST (R.504 B.4/B.5)
+        const isBlocked = blacklist.some(b => cleanPhone(b.number) === cleanedTarget);
+
+        // Chercher dans l'annuaire pour le nom
+        const matchedContact = contacts.find(c => cleanPhone(c.number) === cleanedTarget);
+        const displayName = targetName || (matchedContact ? matchedContact.name : 'Numéro inconnu');
+
+        if (isBlocked) {
+          playAudioTone('blocked');
+          showToast(`APPEL REFUSÉ : Le numéro ${numToCall} est inscrit dans la Blacklist R.504.`, "danger");
+
+          // Enregistrer dans l'historique en tant que bloqué
+          const blockedLog = {
+            id: 'h_' + Date.now(),
+            name: displayName,
+            number: numToCall,
+            type: 'blocked',
+            timestamp: formatTimestamp(),
+            duration: '00:00'
+          };
+          setHistory(prev => [blockedLog, ...prev]);
+
+          setActiveCall({
+            number: numToCall,
+            name: displayName,
+            status: 'blocked',
+            seconds: 0,
+            isMuted: false,
+            isSpeaker: false
+          });
+          return;
+        }
+
+        // Lancement de l'appel autorisé
+        playAudioTone('dtmf', '5');
+        setActiveCall({
+          number: numToCall,
+          name: displayName,
+          status: 'dialing',
+          seconds: 0,
+          isMuted: false,
+          isSpeaker: false
+        });
+
+        // Simulation de décrochage après 2.5s
+        setTimeout(() => {
+          setActiveCall(prev => prev && prev.status === 'dialing' ? { ...prev, status: 'connected' } : prev);
+        }, 2500);
+      };
+
+      // Raccrocher l'appel
+      const handleEndCall = () => {
+        if (!activeCall) return;
+        playAudioTone('endCall');
+
+        if (activeCall.status === 'connected' || activeCall.status === 'dialing') {
+          const mins = Math.floor(activeCall.seconds / 60).toString().padStart(2, '0');
+          const secs = (activeCall.seconds % 60).toString().padStart(2, '0');
+          const durationStr = `${mins}:${secs}`;
+
+          const newLog = {
+            id: 'h_' + Date.now(),
+            name: activeCall.name,
+            number: activeCall.number,
+            type: 'outgoing',
+            timestamp: formatTimestamp(),
+            duration: durationStr
+          };
+          setHistory(prev => [newLog, ...prev]);
+        }
+
+        setActiveCall(null);
+      };
+
+      // Supprimer un caractère du clavier (R.504 A.2)
+      const handleBackspace = () => {
+        if (dialedNumber.length > 0) {
+          setDialedNumber(prev => prev.slice(0, -1));
+          playAudioTone('dtmf', '0');
+        }
+      };
+
+      // Saisie d'une touche téléphonique
+      const handleKeyClick = (char) => {
+        setDialedNumber(prev => prev + char);
+        playAudioTone('dtmf', char);
+      };
+
+      // CRÉATION DE CONTACT (R.504 B.1)
+      const handleAddContact = (e) => {
+        e.preventDefault();
+        if (!newContact.name.trim()) {
+          showToast("Le NOM du contact est obligatoire.", "warning");
+          return;
+        }
+        if (!isValidPhone(newContact.number)) {
+          showToast("Numéro invalide. Format toléré: ex: +33612345678 ou 0612345678", "warning");
+          return;
+        }
+
+        const created = {
+          id: 'c_' + Date.now(),
+          name: newContact.name.trim(),
+          number: newContact.number.trim(),
+          company: newContact.company.trim() || 'Personnel',
+          favorite: false,
+          avatar: null
+        };
+
+        setContacts(prev => [...prev, created]);
+        setNewContact({ name: '', number: '', company: '' });
+        showToast(`Contact "${created.name}" créé avec succès dans l'annuaire !`, "success");
+      };
+
+      // SUPPRESSION DE CONTACT (R.504 B.2)
+      const handleDeleteContact = (id, name) => {
+        const exists = contacts.some(c => c.id === id);
+        if (!exists) {
+          showToast("Le contact à supprimer ne figure pas dans l'annuaire.", "danger");
+          return;
+        }
+        setContacts(prev => prev.filter(c => c.id !== id));
+        showToast(`Contact "${name}" supprimé de l'annuaire.`, "info");
+      };
+
+      // AJOUT BLACKLIST (R.504 B.4)
+      const handleAddBlacklist = (e) => {
+        e.preventDefault();
+        const num = newBlacklist.number.trim();
+        if (!isValidPhone(num)) {
+          showToast("Le numéro saisi pour la Blacklist est incorrect.", "warning");
+          return;
+        }
+
+        const cleaned = cleanPhone(num);
+        const alreadyBlacklisted = blacklist.some(b => cleanPhone(b.number) === cleaned);
+
+        if (alreadyBlacklisted) {
+          showToast("Critère refusé : Ce numéro figure DÉJÀ dans la Blacklist.", "danger");
+          return;
+        }
+
+        const item = {
+          id: 'b_' + Date.now(),
+          number: num,
+          reason: newBlacklist.reason.trim() || 'Bloqué manuellement',
+          dateAdded: formatTimestamp()
+        };
+
+        setBlacklist(prev => [item, ...prev]);
+        setNewBlacklist({ number: '', reason: '' });
+        showToast(`Numéro ${num} ajouté à la Blacklist R.504.`, "success");
+      };
+
+      // SUPPRESSION BLACKLIST (R.504 B.5)
+      const handleDeleteBlacklist = (id, num) => {
+        const exists = blacklist.some(b => b.id === id);
+        if (!exists) {
+          showToast("Ce numéro ne figure pas dans la Blacklist.", "danger");
+          return;
+        }
+        setBlacklist(prev => prev.filter(b => b.id !== id));
+        showToast(`Numéro ${num} débloqué et retiré de la Blacklist.`, "info");
+      };
+
+
+      // Config de style selon l'environnement Git
+      const envBadgeConfig = {
+        dev: { name: 'ENV: DEV', branch: 'dev/R504-v1.0.0', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
+        uat: { name: 'ENV: UAT', branch: 'uat/v1.0.0-rc', color: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' },
+        main: { name: 'ENV: MAIN (PROD)', branch: 'main', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' }
+      };
+
+      return (
+        <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100">
+
+          {/* ========================================== */}
+          {/* 1. EN-TÊTE DE VERSIONNAGE ET ENVIRONNEMENT */}
+          {/* ========================================== */}
+          <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-40 px-4 py-3">
+            <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+              
+              {/* Brand & Version Badge */}
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-sky-500 to-indigo-600 flex items-center justify-center text-white font-bold text-xl shadow-lg shadow-sky-500/20">
+                  <i className="fa-solid fa-phone"></i>
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h1 className="font-bold text-lg text-slate-100 leading-none">R.504 Telecom Stack</h1>
+                    <span className="font-mono-code text-xs px-2 py-0.5 rounded bg-sky-950 text-sky-400 border border-sky-800/60 font-semibold">
+                      V.{version.major}.{version.feature}.{version.patch}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-400 mt-0.5">Spécification technique de téléphonie multi-interfaces</p>
+                </div>
+              </div>
+
+              {/* Git Branch & Environment Switcher */}
+              <div className="flex items-center gap-2 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                <span className="text-xs font-medium text-slate-400 pl-2 hidden sm:inline">Branche / Env :</span>
+                {['dev', 'uat', 'main'].map(envKey => (
+                  <button
+                    key={envKey}
+                    onClick={() => {
+                      setEnvironment(envKey);
+                      showToast(`Basculé sur l'environnement ${envKey.toUpperCase()} (${envBadgeConfig[envKey].branch})`, 'info');
+                    }}
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
+                      environment === envKey
+                        ? envBadgeConfig[envKey].color + ' border shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                    }`}
+                  >
+                    {envKey.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+
+              {/* Interface / Viewport Switcher */}
+              <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 p-1 rounded-xl">
+                <button
+                  onClick={() => setViewMode('desktop')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${
+                    viewMode === 'desktop' ? 'bg-sky-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="Interface Web Desktop"
+                >
+                  <i className="fa-solid fa-desktop"></i>
+                  <span className="hidden md:inline">Desktop</span>
+                </button>
+
+                <button
+                  onClick={() => setViewMode('mobile')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${
+                    viewMode === 'mobile' ? 'bg-sky-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="Simulateur Mobile Smartphone"
+                >
+                  <i className="fa-solid fa-mobile-screen"></i>
+                  <span className="hidden md:inline">Mobile</span>
+                </button>
+
+                <button
+                  onClick={() => setViewMode('car')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${
+                    viewMode === 'car' ? 'bg-amber-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="Dashboard CarPlay Voiture"
+                >
+                  <i className="fa-solid fa-car"></i>
+                  <span>Voiture</span>
+                </button>
+              </div>
+
+            </div>
+          </header>
+
+          {/* Toast Notification Floating Banner */}
+          {toast && (
+            <div className="fixed top-16 right-4 z-50 max-w-md animate-bounce">
+              <div className={`px-4 py-3 rounded-xl shadow-2xl border text-sm font-medium flex items-center gap-3 ${
+                toast.type === 'danger' ? 'bg-red-950 border-red-700 text-red-200' :
+                toast.type === 'warning' ? 'bg-amber-950 border-amber-700 text-amber-200' :
+                toast.type === 'success' ? 'bg-emerald-950 border-emerald-700 text-emerald-200' :
+                'bg-sky-950 border-sky-700 text-sky-200'
+              }`}>
+                <i className={`fa-solid ${
+                  toast.type === 'danger' ? 'fa-circle-xmark text-red-400' :
+                  toast.type === 'warning' ? 'fa-triangle-exclamation text-amber-400' :
+                  toast.type === 'success' ? 'fa-circle-check text-emerald-400' :
+                  'fa-circle-info text-sky-400'
+                }`}></i>
+                <span>{toast.message}</span>
+              </div>
+            </div>
+          )}
+
+          {/* OVERLAY D'APPEL ACTIF (HUD) */}
+          {activeCall && (
+            <div className="fixed inset-0 bg-slate-950/90 backdrop-blur-md z-50 flex items-center justify-center p-4">
+              <div className="bg-slate-900 border border-slate-800 w-full max-w-sm rounded-3xl p-6 text-center shadow-2xl relative overflow-hidden">
+                
+                {/* Background Ring Effect */}
+                <div className={`absolute -inset-10 rounded-full blur-3xl opacity-20 pointer-events-none ${
+                  activeCall.status === 'blocked' ? 'bg-red-500' : 'bg-sky-500 call-pulse'
+                }`}></div>
+
+                <div className="relative z-10">
+                  <div className="w-24 h-24 mx-auto rounded-full bg-slate-800 border-2 border-slate-700 flex items-center justify-center text-4xl text-slate-300 mb-4 shadow-inner">
+                    <i className={`fa-solid ${activeCall.status === 'blocked' ? 'fa-user-slash text-red-400' : 'fa-user'}`}></i>
+                  </div>
+
+                  <h3 className="text-xl font-bold text-white">{activeCall.name}</h3>
+                  <p className="font-mono-code text-sm text-sky-400 mt-1">{activeCall.number}</p>
+
+                  {/* Status & Timer */}
+                  <div className="my-6">
+                    {activeCall.status === 'dialing' && (
+                      <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-950 text-sky-300 text-xs font-semibold animate-pulse border border-sky-800">
+                        <i className="fa-solid fa-spinner fa-spin"></i> Composition en cours...
+                      </span>
+                    )}
+                    {activeCall.status === 'connected' && (
+                      <div>
+                        <span className="inline-block px-3 py-1 rounded-full bg-emerald-950 text-emerald-300 text-xs font-semibold border border-emerald-800 mb-2">
+                          ● En ligne
+                        </span>
+                        <p className="font-mono-code text-3xl font-bold text-white tracking-widest">
+                          {Math.floor(activeCall.seconds / 60).toString().padStart(2, '0')}:
+                          {(activeCall.seconds % 60).toString().padStart(2, '0')}
+                        </p>
+                      </div>
+                    )}
+                    {activeCall.status === 'blocked' && (
+                      <div className="p-3 bg-red-950/80 border border-red-800 rounded-2xl text-red-200 text-xs">
+                        <i className="fa-solid fa-shield-halved text-red-400 text-lg mb-1 block"></i>
+                        Appel bloqué par les règles Blacklist R.504.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Call Controls */}
+                  {activeCall.status !== 'blocked' ? (
+                    <div className="grid grid-cols-3 gap-3 mb-6">
+                      <button 
+                        onClick={() => setActiveCall(p => ({ ...p, isMuted: !p.isMuted }))}
+                        className={`p-3 rounded-2xl border flex flex-col items-center gap-1 text-xs transition ${
+                          activeCall.isMuted ? 'bg-amber-600 border-amber-500 text-white' : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        <i className={`fa-solid ${activeCall.isMuted ? 'fa-microphone-slash' : 'fa-microphone'} text-lg`}></i>
+                        <span>{activeCall.isMuted ? 'Muet ON' : 'Micro'}</span>
+                      </button>
+
+                      <button 
+                        onClick={() => setActiveCall(p => ({ ...p, isSpeaker: !p.isSpeaker }))}
+                        className={`p-3 rounded-2xl border flex flex-col items-center gap-1 text-xs transition ${
+                          activeCall.isSpeaker ? 'bg-sky-600 border-sky-500 text-white' : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        <i className="fa-solid fa-volume-high text-lg"></i>
+                        <span>Haut-parleur</span>
+                      </button>
+
+                      <button 
+                        onClick={() => showToast("Clavier d'appel actif", "info")}
+                        className="p-3 rounded-2xl bg-slate-800 border border-slate-700 text-slate-300 hover:bg-slate-700 flex flex-col items-center gap-1 text-xs"
+                      >
+                        <i className="fa-solid fa-calculator text-lg"></i>
+                        <span>Clavier</span>
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {/* Hangup / Dismiss Button */}
+                  <button
+                    onClick={handleEndCall}
+                    className="w-full py-3.5 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm shadow-lg shadow-red-600/30 transition flex items-center justify-center gap-2"
+                  >
+                    <i className="fa-solid fa-phone-slash text-lg"></i>
+                    <span>{activeCall.status === 'blocked' ? 'Fermer' : 'Raccrocher'}</span>
+                  </button>
+
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* MAIN CONTENT AREA ACCORDING TO VIEW MODE */}
+          <main className="flex-1 p-4 max-w-7xl w-full mx-auto">
+            
+            {/* MODE 1: VOITURE (CARPLAY DASHBOARD) */}
+            {viewMode === 'car' ? (
+              <div className="bg-slate-900 border-2 border-slate-800 rounded-3xl p-6 shadow-2xl text-slate-100 max-w-5xl mx-auto">
+                
+                {/* CarPlay Status Bar */}
+                <div className="flex items-center justify-between pb-4 border-b border-slate-800 mb-6 text-slate-400 text-xs font-mono-code">
+                  <div className="flex items-center gap-3">
+                    <span className="text-amber-400 font-bold flex items-center gap-1">
+                      <i className="fa-solid fa-car"></i> MODE VOITURE (CARPLAY)
+                    </span>
+                    <span className="hidden sm:inline">| Interface tactile simplifiée</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span>5G LTE</span>
+                    <i className="fa-solid fa-battery-three-quarters text-emerald-400"></i>
+                    <span>14:32</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                  
+                  {/* Left Column: Big Action Buttons & Speed Dial */}
+                  <div className="lg:col-span-7 flex flex-col gap-4">
+                    <div className="bg-slate-950 p-4 rounded-2xl border border-slate-800">
+                      <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-3">Raccourcis Favoris Hands-Free</h2>
+                      <div className="grid grid-cols-2 gap-3">
+                        {contacts.filter(c => c.favorite).slice(0, 4).map(c => (
+                          <button
+                            key={c.id}
+                            onClick={() => handleStartCall(c.number, c.name)}
+                            className="p-4 rounded-2xl bg-slate-800 hover:bg-sky-900/60 border border-slate-700 hover:border-sky-500 text-left transition flex items-center gap-3 group"
+                          >
+                            <div className="w-12 h-12 rounded-full bg-sky-600 text-white font-bold flex items-center justify-center text-lg group-hover:scale-105 transition">
+                              {c.name.charAt(0)}
+                            </div>
+                            <div className="overflow-hidden">
+                              <p className="font-bold text-white text-base truncate">{c.name}</p>
+                              <p className="text-xs text-sky-400 font-mono-code truncate">{c.number}</p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Quick Voice Assistant Trigger */}
+                    <button
+                      onClick={() => {
+                        const target = contacts[0];
+                        if (target) handleStartCall(target.number, target.name);
+                      }}
+                      className="w-full py-5 px-6 rounded-2xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-bold text-lg shadow-xl flex items-center justify-between"
+                    >
+                      <div className="flex items-center gap-3">
+                        <i className="fa-solid fa-microphone text-2xl"></i>
+                        <span>"Dis Siri, appelle {contacts[0]?.name || 'le support'}"</span>
+                      </div>
+                      <i className="fa-solid fa-[#000] fa-chevron-right text-sm"></i>
+                    </button>
+                  </div>
+
+                  {/* Right Column: High Visibility Numeric Keypad */}
+                  <div className="lg:col-span-5 bg-slate-950 p-5 rounded-2xl border border-slate-800 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-xs text-slate-400">Numéro à composer :</span>
+                        {dialedNumber.length > 0 && (
+                          <button 
+                            onClick={handleBackspace}
+                            className="text-amber-400 text-xs font-semibold hover:underline"
+                          >
+                            <i className="fa-solid fa-delete-left mr-1"></i>Effacer
+                          </button>
+                        )}
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 font-mono-code text-2xl font-bold text-amber-300 text-center min-h-[52px] flex items-center justify-center tracking-wider overflow-x-auto">
+                        {dialedNumber || <span className="text-slate-600 text-lg font-normal">Saisir numéro...</span>}
+                      </div>
+                    </div>
+
+                    {/* Giant Touch Keypad */}
+                    <div className="grid grid-cols-3 gap-2 my-4">
+                      {['1','2','3','4','5','6','7','8','9','*','0','#'].map(k => (
+                        <button
+                          key={k}
+                          onClick={() => handleKeyClick(k)}
+                          className="h-14 rounded-xl bg-slate-800 hover:bg-slate-700 active:bg-amber-600 border border-slate-700 text-white font-bold text-xl transition flex items-center justify-center shadow"
+                        >
+                          {k}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      onClick={() => handleStartCall(dialedNumber)}
+                      disabled={!dialedNumber}
+                      className="w-full py-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-lg shadow-lg flex items-center justify-center gap-2"
+                    >
+                      <i className="fa-solid fa-phone text-xl"></i>
+                      <span>LANCER L'APPEL</span>
+                    </button>
+                  </div>
+
+                </div>
+              </div>
+            ) : 
+
+            /* MODE 2: MOBILE SMARTPHONE SIMULATION */
+            viewMode === 'mobile' ? (
+              <div className="flex justify-center py-4">
+                {/* Smartphone Device Frame */}
+                <div className="w-full max-w-[380px] bg-slate-950 border-[8px] border-slate-800 rounded-[48px] shadow-2xl overflow-hidden flex flex-col h-[740px] relative">
+                  
+                  {/* Smartphone Notch / Dynamic Island */}
+                  <div className="bg-slate-950 pt-3 pb-2 px-6 flex justify-between items-center text-xs text-slate-400 border-b border-slate-900">
+                    <span className="font-semibold text-white">09:41</span>
+                    <div className="w-20 h-4 bg-slate-900 rounded-full mx-auto border border-slate-800"></div>
+                    <div className="flex items-center gap-1.5">
+                      <i className="fa-solid fa-signal text-[10px]"></i>
+                      <i className="fa-solid fa-wifi text-[10px]"></i>
+                      <i className="fa-solid fa-battery-full text-xs text-emerald-400"></i>
+                    </div>
+                  </div>
+
+                  {/* Smartphone Screen Body */}
+                  <div className="flex-1 bg-slate-900 overflow-y-auto p-4 flex flex-col">
+                    
+                    {/* Mobile Tab View Content */}
+                    {activeTab === 'dialer' && (
+                      <div className="flex-1 flex flex-col justify-between">
+                        {/* Dialer Screen */}
+                        <div>
+                          <div className="text-center py-4">
+                            <input
+                              type="text"
+                              readOnly
+                              value={dialedNumber}
+                              placeholder="Composer..."
+                              className="w-full bg-transparent text-center font-mono-code text-2xl font-bold text-white outline-none"
+                            />
+                            {dialedNumber && (
+                              <p className="text-xs text-sky-400 mt-1">
+                                {autoCompleteResults[0] ? `Suggestion: ${autoCompleteResults[0].name}` : 'Nouveau numéro'}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Autocomplétion mobile dropdown */}
+                          {autoCompleteResults.length > 0 && (
+                            <div className="bg-slate-950 rounded-xl p-2 border border-slate-800 mb-3 max-h-28 overflow-y-auto">
+                              {autoCompleteResults.map(c => (
+                                <div 
+                                  key={c.id} 
+                                  onClick={() => handleStartCall(c.number, c.name)}
+                                  className="p-2 hover:bg-slate-800 rounded-lg flex items-center justify-between cursor-pointer"
+                                >
+                                  <div>
+                                    <p className="text-xs font-bold text-white">{c.name}</p>
+                                    <p className="text-[10px] text-slate-400 font-mono-code">{c.number}</p>
+                                  </div>
+                                  <i className="fa-solid fa-phone text-emerald-400 text-xs"></i>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Mobile Keypad */}
+                        <div>
+                          <div className="grid grid-cols-3 gap-3 mb-4">
+                            {['1','2','3','4','5','6','7','8','9','*','0','#'].map(k => (
+                              <button
+                                key={k}
+                                onClick={() => handleKeyClick(k)}
+                                className="w-16 h-16 rounded-full bg-slate-800 hover:bg-slate-700 active:bg-sky-600 text-white font-bold text-xl mx-auto flex items-center justify-center transition shadow"
+                              >
+                                {k}
+                              </button>
+                            ))}
+                          </div>
+
+                          {/* Action Row */}
+                          <div className="flex items-center justify-around mb-2">
+                            <div className="w-12"></div>
+                            
+                            <button
+                              onClick={() => handleStartCall(dialedNumber)}
+                              className="w-16 h-16 rounded-full bg-emerald-500 hover:bg-emerald-400 text-white text-2xl flex items-center justify-center shadow-lg shadow-emerald-500/30"
+                            >
+                              <i className="fa-solid fa-phone"></i>
+                            </button>
+
+                            {/* Backspace Button (R.504 A.2: Conditionnel) */}
+                            <button
+                              onClick={handleBackspace}
+                              disabled={dialedNumber.length === 0}
+                              className={`w-12 h-12 rounded-full flex items-center justify-center text-lg transition ${
+                                dialedNumber.length > 0 
+                                  ? 'bg-slate-800 text-slate-200 hover:bg-slate-700' 
+                                  : 'text-slate-700 cursor-not-allowed'
+                              }`}
+                              title={dialedNumber.length === 0 ? "Aucun caractère à supprimer" : "Supprimer"}
+                            >
+                              <i className="fa-solid fa-delete-left"></i>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {activeTab === 'contacts' && (
+                      <div>
+                        <h3 className="font-bold text-white text-base mb-3 flex items-center justify-between">
+                          <span>Contacts ({contacts.length})</span>
+                          <span className="text-xs text-sky-400 font-normal">R.504 Module B</span>
+                        </h3>
+                        <div className="space-y-2">
+                          {contacts.map(c => (
+                            <div key={c.id} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
+                              <div>
+                                <p className="text-xs font-bold text-white">{c.name}</p>
+                                <p className="text-[11px] text-sky-400 font-mono-code">{c.number}</p>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <button onClick={() => handleStartCall(c.number, c.name)} className="p-2 text-emerald-400 hover:bg-slate-800 rounded-lg">
+                                  <i className="fa-solid fa-phone text-xs"></i>
+                                </button>
+                                <button onClick={() => handleDeleteContact(c.id, c.name)} className="p-2 text-red-400 hover:bg-slate-800 rounded-lg">
+                                  <i className="fa-solid fa-trash text-xs"></i>
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {activeTab === 'history' && (
+                      <div>
+                        <h3 className="font-bold text-white text-base mb-3">Historique des appels</h3>
+                        <div className="space-y-2">
+                          {history.map(h => (
+                            <div key={h.id} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between text-xs">
+                              <div>
+                                <p className={`font-bold ${h.type === 'blocked' ? 'text-red-400' : 'text-white'}`}>{h.name}</p>
+                                <p className="text-[10px] text-slate-400 font-mono-code">{h.timestamp}</p>
+                              </div>
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                                h.type === 'blocked' ? 'bg-red-950 text-red-400' :
+                                h.type === 'outgoing' ? 'bg-sky-950 text-sky-400' : 'bg-emerald-950 text-emerald-400'
+                              }`}>
+                                {h.type.toUpperCase()}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {activeTab === 'blacklist' && (
+                      <div>
+                        <h3 className="font-bold text-white text-base mb-3 text-red-400">Blacklist R.504</h3>
+                        <div className="space-y-2">
+                          {blacklist.map(b => (
+                            <div key={b.id} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between text-xs">
+                              <div>
+                                <p className="font-mono-code text-red-300 font-bold">{b.number}</p>
+                                <p className="text-[10px] text-slate-400">{b.reason}</p>
+                              </div>
+                              <button onClick={() => handleDeleteBlacklist(b.id, b.number)} className="text-xs text-slate-400 hover:text-white">
+                                <i className="fa-solid fa-unlock"></i>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                  </div>
+
+                  {/* Mobile Navigation Bar */}
+                  <div className="bg-slate-950 border-t border-slate-800 p-2 grid grid-cols-4 gap-1 text-center text-[10px]">
+                    {[
+                      { id: 'dialer', label: 'Clavier', icon: 'fa-calculator' },
+                      { id: 'contacts', label: 'Contacts', icon: 'fa-address-book' },
+                      { id: 'history', label: 'Historique', icon: 'fa-clock' },
+                      { id: 'blacklist', label: 'Blacklist', icon: 'fa-ban' }
+                    ].map(tab => (
+                      <button
+                        key={tab.id}
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`py-2 rounded-xl flex flex-col items-center gap-1 ${
+                          activeTab === tab.id ? 'text-sky-400 font-bold bg-slate-900' : 'text-slate-500 hover:text-slate-300'
+                        }`}
+                      >
+                        <i className={`fa-solid ${tab.icon} text-sm`}></i>
+                        <span>{tab.label}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                </div>
+              </div>
+            ) : 
+
+            /* MODE 3: WEB DESKTOP COMPLETE DASHBOARD */
+            (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                
+                {/* LEFT COLUMN: DIALER & AUTOCOMPLETION (Module A) */}
+                <div className="lg:col-span-5 flex flex-col gap-6">
+                  
+                  {/* Module Composition Card */}
+                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl relative overflow-hidden">
+                    <div className="flex items-center justify-between mb-4">
+                      <div className="flex items-center gap-2">
+                        <i className="fa-solid fa-keyboard text-sky-400"></i>
+                        <h2 className="font-bold text-slate-100 text-base">Composition (Dialer R.504)</h2>
+                      </div>
+                      <span className="text-[10px] uppercase font-mono-code bg-slate-800 text-slate-300 px-2 py-0.5 rounded border border-slate-700">
+                        Module A
+                      </span>
+                    </div>
+
+                    {/* Format tolerant Phone Display */}
+                    <div className="relative mb-4">
+                      <input
+                        type="text"
+                        value={dialedNumber}
+                        onChange={(e) => setDialedNumber(e.target.value)}
+                        placeholder="+33 6 12 34 56 78"
+                        className="w-full bg-slate-950 border border-slate-800 rounded-2xl py-3 px-4 text-center font-mono-code text-xl font-bold text-sky-300 placeholder-slate-600 focus:outline-none focus:border-sky-500 shadow-inner"
+                      />
+                      {/* Backspace Button - Criteria A.2 */}
+                      <button
+                        onClick={handleBackspace}
+                        disabled={dialedNumber.length === 0}
+                        title={dialedNumber.length === 0 ? "Aucun caractère à supprimer" : "Supprimer le dernier caractère"}
+                        className={`absolute right-3 top-1/2 -translate-y-1/2 p-2 rounded-xl transition ${
+                          dialedNumber.length > 0 
+                            ? 'text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer' 
+                            : 'text-slate-700 cursor-not-allowed opacity-50'
+                        }`}
+                      >
+                        <i className="fa-solid fa-delete-left text-lg"></i>
+                      </button>
+                    </div>
+
+                    {/* Autocompletion Box (Criteria A.3) */}
+                    {dialedNumber.trim().length > 0 && (
+                      <div className="mb-4 bg-slate-950 border border-slate-800 rounded-2xl p-3">
+                        <div className="text-[11px] font-semibold text-slate-400 mb-2 flex items-center justify-between">
+                          <span><i className="fa-solid fa-magnifying-glass text-sky-400 mr-1"></i> Autocomplétion Annuaire</span>
+                          <span className="text-sky-400 font-mono-code">{autoCompleteResults.length} trouvé(s)</span>
+                        </div>
+                        {autoCompleteResults.length > 0 ? (
+                          <div className="space-y-1 max-h-36 overflow-y-auto pr-1">
+                            {autoCompleteResults.map(contact => (
+                              <div
+                                key={contact.id}
+                                onClick={() => {
+                                  setDialedNumber(contact.number);
+                                  showToast(`Numéro sélectionné: ${contact.name}`, 'info');
+                                }}
+                                className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800/80 hover:border-sky-500/50 flex items-center justify-between cursor-pointer transition"
+                              >
+                                <div className="overflow-hidden">
+                                  <p className="text-xs font-bold text-slate-200 truncate">{contact.name}</p>
+                                  <p className="text-[10px] text-sky-400 font-mono-code">{contact.number}</p>
+                                </div>
+                                <button 
+                                  onClick={(e) => { e.stopPropagation(); handleStartCall(contact.number, contact.name); }}
+                                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1"
+                                >
+                                  <i className="fa-solid fa-phone text-[10px]"></i>
+                                  <span>Appeler</span>
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-slate-500 italic text-center py-1">
+                            Aucun contact ne correspond à la recherche.
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Desktop Keypad */}
+                    <div className="grid grid-cols-3 gap-2.5 mb-5">
+                      {['1','2','3','4','5','6','7','8','9','*','0','#','+'].map((k, idx) => (
+                        <button
+                          key={k}
+                          onClick={() => handleKeyClick(k)}
+                          className={`py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 active:bg-sky-600 text-white font-bold text-lg border border-slate-700 shadow-sm transition flex items-center justify-center ${
+                            k === '+' ? 'col-span-3 py-2 text-sm bg-slate-850' : ''
+                          }`}
+                        >
+                          {k}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Call Launcher */}
+                    <button
+                      onClick={() => handleStartCall(dialedNumber)}
+                      className="w-full py-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-base shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-3 transition"
+                    >
+                      <i className="fa-solid fa-phone text-lg"></i>
+                      <span>LANCER L'APPEL (R.504)</span>
+                    </button>
+                  </div>
+
+                  {/* System & Dev Status Panel */}
+                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 text-xs">
+                    <h3 className="font-bold text-slate-300 uppercase tracking-wider mb-3 flex items-center gap-2">
+                      <i className="fa-solid fa-code-branch text-amber-400"></i>
+                      <span>Environnement & Registre Git</span>
+                    </h3>
+                    <div className="space-y-2 font-mono-code text-slate-400">
+                      <div className="flex justify-between py-1 border-b border-slate-800">
+                        <span>Version logicielle:</span>
+                        <span className="text-sky-400 font-bold">V.{version.major}.{version.feature}.{version.patch}</span>
+                      </div>
+                      <div className="flex justify-between py-1 border-b border-slate-800">
+                        <span>Branche Git active:</span>
+                        <span className="text-amber-300">{envBadgeConfig[environment].branch}</span>
+                      </div>
+                      <div className="flex justify-between py-1">
+                        <span>Statut API Téléphonie:</span>
+                        <span className="text-emerald-400">● Opérationnel (Mock R.504)</span>
+                      </div>
+                    </div>
+                  </div>
+
+                </div>
+
+                {/* RIGHT COLUMN: CONTACTS, HISTORIQUE ET BLACKLIST (Modules B.1 à B.5) */}
+                <div className="lg:col-span-7 flex flex-col gap-6">
+                  
+                  {/* Module Navigation Tabs */}
+                  <div className="flex bg-slate-900 border border-slate-800 p-1.5 rounded-2xl gap-2">
+                    {[
+                      { id: 'contacts', label: 'Annuaire Contacts', icon: 'fa-address-book', badge: contacts.length },
+                      { id: 'history', label: 'Historique d\'appels', icon: 'fa-clock', badge: history.length },
+                      { id: 'blacklist', label: 'Blacklist Bloqués', icon: 'fa-shield-halved', badge: blacklist.length }
+                    ].map(tab => (
+                      <button
+                        key={tab.id}
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition ${
+                          activeTab === tab.id
+                            ? 'bg-sky-600 text-white shadow'
+                            : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        <i className={`fa-solid ${tab.icon}`}></i>
+                        <span>{tab.label}</span>
+                        <span className="px-1.5 py-0.2 bg-slate-950/60 rounded-full text-[10px]">
+                          {tab.badge}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* TAB 1: CONTACTS (R.504 B.1 & B.2) */}
+                  {activeTab === 'contacts' && (
+                    <div className="space-y-6">
+                      
+                      {/* Formulaire de création (R.504 B.1) */}
+                      <form onSubmit={handleAddContact} className="bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-xl">
+                        <h3 className="text-sm font-bold text-white mb-3 flex items-center gap-2">
+                          <i className="fa-solid fa-user-plus text-sky-400"></i>
+                          <span>Nouveau Contact (Nom & Numéro obligatoires)</span>
+                        </h3>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+                          <input
+                            type="text"
+                            placeholder="Nom du contact *"
+                            value={newContact.name}
+                            onChange={e => setNewContact({ ...newContact, name: e.target.value })}
+                            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Numéro (ex: +33612345678) *"
+                            value={newContact.number}
+                            onChange={e => setNewContact({ ...newContact, number: e.target.value })}
+                            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono-code text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Service / Société"
+                            value={newContact.company}
+                            onChange={e => setNewContact({ ...newContact, company: e.target.value })}
+                            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          className="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs shadow transition flex items-center justify-center gap-2"
+                        >
+                          <i className="fa-solid fa-check"></i>
+                          <span>Enregistrer dans l'Annuaire</span>
+                        </button>
+                      </form>
+
+                      {/* Liste des contacts */}
+                      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-xl">
+                        <h3 className="text-sm font-bold text-slate-300 mb-4">Contacts Enregistrés</h3>
+                        <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                          {contacts.map(contact => (
+                            <div
+                              key={contact.id}
+                              className="p-3 bg-slate-950 border border-slate-800 rounded-2xl flex items-center justify-between hover:border-slate-700 transition"
+                            >
+                              <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-xl bg-slate-800 border border-slate-700 text-sky-400 font-bold flex items-center justify-center">
+                                  {contact.name.charAt(0)}
+                                </div>
+                                <div>
+                                  <p className="text-xs font-bold text-white">{contact.name}</p>
+                                  <p className="text-[11px] text-sky-400 font-mono-code">{contact.number}</p>
+                                  <span className="text-[10px] text-slate-500">{contact.company}</span>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <button
+                                  onClick={() => handleStartCall(contact.number, contact.name)}
+                                  className="p-2 bg-emerald-950 hover:bg-emerald-900 border border-emerald-800 text-emerald-300 rounded-xl text-xs transition"
+                                  title="Appeler ce contact"
+                                >
+                                  <i className="fa-solid fa-phone"></i>
+                                </button>
+                                
+                                {/* Quick Add to Blacklist */}
+                                <button
+                                  onClick={() => {
+                                    setNewBlacklist({ number: contact.number, reason: `Bloqué depuis annuaire (${contact.name})` });
+                                    setActiveTab('blacklist');
+                                  }}
+                                  className="p-2 bg-amber-950 hover:bg-amber-900 border border-amber-800 text-amber-300 rounded-xl text-xs transition"
+                                  title="Ajouter à la Blacklist"
+                                >
+                                  <i className="fa-solid fa-ban"></i>
+                                </button>
+
+                                {/* Delete Contact (R.504 B.2) */}
+                                <button
+                                  onClick={() => handleDeleteContact(contact.id, contact.name)}
+                                  className="p-2 bg-red-950 hover:bg-red-900 border border-red-800 text-red-300 rounded-xl text-xs transition"
+                                  title="Supprimer du répertoire"
+                                >
+                                  <i className="fa-solid fa-trash"></i>
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                    </div>
+                  )}
+
+                  {/* TAB 2: HISTORIQUE D'APPELS (R.504 B.3 - Horodatage précis) */}
+                  {activeTab === 'history' && (
+                    <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-xl">
+                      <div className="flex items-center justify-between mb-4">
+                        <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                          <i className="fa-solid fa-clock-rotate-left text-sky-400"></i>
+                          <span>Historique Horodaté des Appels</span>
+                        </h3>
+                        <span className="text-[10px] font-mono-code text-slate-400">Format: JJ/MM/AAAA HH:mm:ss</span>
+                      </div>
+
+                      <div className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1">
+                        {history.map(item => (
+                          <div
+                            key={item.id}
+                            className="p-3 bg-slate-950 border border-slate-800 rounded-2xl flex items-center justify-between"
+                          >
+                            <div className="flex items-center gap-3">
+                              <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-xs ${
+                                item.type === 'blocked' ? 'bg-red-950 text-red-400 border border-red-800' :
+                                item.type === 'outgoing' ? 'bg-sky-950 text-sky-400 border border-sky-800' :
+                                item.type === 'incoming' ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' :
+                                'bg-amber-950 text-amber-400 border border-amber-800'
+                              }`}>
+                                <i className={`fa-solid ${
+                                  item.type === 'blocked' ? 'fa-shield-halved' :
+                                  item.type === 'outgoing' ? 'fa-arrow-up-right-from-square' :
+                                  item.type === 'incoming' ? 'fa-arrow-down-left' :
+                                  'fa-phone-slash'
+                                }`}></i>
+                              </div>
+                              <div>
+                                <p className={`text-xs font-bold ${item.type === 'blocked' ? 'text-red-300' : 'text-white'}`}>
+                                  {item.name}
+                                </p>
+                                <p className="text-[11px] text-sky-400 font-mono-code">{item.number}</p>
+                              </div>
+                            </div>
+
+                            <div className="text-right">
+                              <p className="text-[11px] font-mono-code text-slate-300 font-semibold">{item.timestamp}</p>
+                              <p className="text-[10px] text-slate-500">Durée : {item.duration}</p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB 3: BLACKLIST (R.504 B.4 & B.5) */}
+                  {activeTab === 'blacklist' && (
+                    <div className="space-y-6">
+                      
+                      {/* Formulaire Ajout Blacklist (R.504 B.4) */}
+                      <form onSubmit={handleAddBlacklist} className="bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-xl">
+                        <h3 className="text-sm font-bold text-red-400 mb-3 flex items-center gap-2">
+                          <i className="fa-solid fa-ban"></i>
+                          <span>Ajouter un Numéro en Blacklist</span>
+                        </h3>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+                          <input
+                            type="text"
+                            placeholder="Numéro à bloquer (ex: +33899001122) *"
+                            value={newBlacklist.number}
+                            onChange={e => setNewBlacklist({ ...newBlacklist, number: e.target.value })}
+                            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono-code text-white placeholder-slate-500 focus:outline-none focus:border-red-500"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Motif du blocage (ex: Spam Vocal)"
+                            value={newBlacklist.reason}
+                            onChange={e => setNewBlacklist({ ...newBlacklist, reason: e.target.value })}
+                            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-red-500"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          className="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs shadow transition flex items-center justify-center gap-2"
+                        >
+                          <i className="fa-solid fa-lock"></i>
+                          <span>Inscrire le numéro dans la Blacklist</span>
+                        </button>
+                      </form>
+
+                      {/* Liste des numéros bloqués (R.504 B.5: Déblocage) */}
+                      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-xl">
+                        <h3 className="text-sm font-bold text-slate-300 mb-4">Numéros actuellement Bloqués ({blacklist.length})</h3>
+                        <div className="space-y-2">
+                          {blacklist.map(item => (
+                            <div
+                              key={item.id}
+                              className="p-3 bg-slate-950 border border-slate-800 rounded-2xl flex items-center justify-between"
+                            >
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono-code text-xs font-bold text-red-400">{item.number}</span>
+                                  <span className="px-2 py-0.5 rounded text-[10px] bg-red-950 text-red-300 border border-red-800">
+                                    {item.reason}
+                                  </span>
+                                </div>
+                                <p className="text-[10px] text-slate-500 mt-1">Bloqué le : {item.dateAdded}</p>
+                              </div>
+
+                              <button
+                                onClick={() => handleDeleteBlacklist(item.id, item.number)}
+                                className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition"
+                                title="Supprimer de la Blacklist"
+                              >
+                                <i className="fa-solid fa-unlock text-amber-400"></i>
+                                <span>Débloquer</span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                    </div>
+                  )}
+
+                </div>
+
+              </div>
+            )}
+
+          </main>
+
+          {/* FOOTER & RECAPITULATIF CONFORMITÉ R.504 */}
+          <footer className="border-t border-slate-800 bg-slate-950 px-4 py-4 mt-auto text-xs text-slate-500">
+            <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+                <span>Spécification Téléphonie R.504 - Application certifiée conforme.</span>
+              </div>
+              <div className="flex items-center gap-4 text-[11px] font-mono-code">
+                <span>Dev / Uat / Main Branches Sync</span>
+                <span>•</span>
+                <span>V.{version.major}.{version.feature}.{version.patch}</span>
+              </div>
+            </div>
+          </footer>
+
+        </div>
+      );
+    }
+
+    // Render App
+    const rootElement = document.getElementById('root');
+    const root = ReactDOM.createRoot(rootElement);
+    root.render(<App />);
+  </script>
+</body>
+</html>
