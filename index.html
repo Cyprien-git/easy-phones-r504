@@ -191,15 +191,14 @@
 
     // --- COMPOSANT PRINCIPAL ---
     function App() {
-      // 1. Versionning & Environnement (R.504) - Format V.X.Y.Z
-      const [version] = useState({ major: 1, feature: 1, patch: 0 }); // V.1.1.0
-      const [environment, setEnvironment] = useState('dev'); // 'dev' | 'uat' | 'main'
+      // 1. Versionning (R.504) - Format X.Y.Z
+      const [version] = useState({ major: 1, feature: 1, patch: 1 }); // 1.1.1
       
       // Mode d'affichage Interface
       const [viewMode, setViewMode] = useState('desktop'); // 'desktop' | 'mobile' | 'car'
       
       // Onglet actif (Web/Mobile)
-      const [activeTab, setActiveTab] = useState('dialer'); // 'dialer' | 'contacts' | 'history' | 'blacklist' | 'specs'
+      const [activeTab, setActiveTab] = useState('contacts'); // 'dialer' | 'contacts' | 'history' | 'blacklist'
 
       // Application States
       const [dialedNumber, setDialedNumber] = useState('');
@@ -426,19 +425,11 @@
         showToast(`Numéro ${num} débloqué et retiré de la Blacklist.`, "info");
       };
 
-
-      // Config de style selon l'environnement Git
-      const envBadgeConfig = {
-        dev: { name: 'ENV: DEV', branch: 'dev/v1.1.0', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
-        uat: { name: 'ENV: UAT', branch: 'uat/v1.1.0', color: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' },
-        main: { name: 'ENV: MAIN (PROD)', branch: 'main', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' }
-      };
-
       return (
         <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100">
 
           {/* ========================================== */}
-          {/* 1. EN-TÊTE DE VERSIONNAGE ET ENVIRONNEMENT */}
+          {/* 1. EN-TÊTE DE VERSIONNAGE */}
           {/* ========================================== */}
           <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-40 px-4 py-3">
             <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
@@ -452,32 +443,11 @@
                   <div className="flex items-center gap-2">
                     <h1 className="font-bold text-lg text-slate-100 leading-none">R.504 Telecom Stack</h1>
                     <span className="font-mono-code text-xs px-2 py-0.5 rounded bg-sky-950 text-sky-400 border border-sky-800/60 font-semibold">
-                      V.{version.major}.{version.feature}.{version.patch}
+                      {version.major}.{version.feature}.{version.patch}
                     </span>
                   </div>
                   <p className="text-xs text-slate-400 mt-0.5">Spécification technique de téléphonie multi-interfaces</p>
                 </div>
-              </div>
-
-              {/* Git Branch & Environment Switcher */}
-              <div className="flex items-center gap-2 bg-slate-950 p-1 rounded-xl border border-slate-800">
-                <span className="text-xs font-medium text-slate-400 pl-2 hidden sm:inline">Branche / Env :</span>
-                {['dev', 'uat', 'main'].map(envKey => (
-                  <button
-                    key={envKey}
-                    onClick={() => {
-                      setEnvironment(envKey);
-                      showToast(`Basculé sur l'environnement ${envKey.toUpperCase()} (${envBadgeConfig[envKey].branch})`, 'info');
-                    }}
-                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
-                      environment === envKey
-                        ? envBadgeConfig[envKey].color + ' border shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
-                    }`}
-                  >
-                    {envKey.toUpperCase()}
-                  </button>
-                ))}
               </div>
 
               {/* Interface / Viewport Switcher */}
@@ -689,7 +659,7 @@
                         <i className="fa-solid fa-microphone text-2xl"></i>
                         <span>"Dis Siri, appelle {contacts[0]?.name || 'le support'}"</span>
                       </div>
-                      <i className="fa-solid fa-[#000] fa-chevron-right text-sm"></i>
+                      <i className="fa-solid fa-chevron-right text-sm"></i>
                     </button>
                   </div>
 
@@ -1022,7 +992,7 @@
 
                     {/* Desktop Keypad */}
                     <div className="grid grid-cols-3 gap-2.5 mb-5">
-                      {['1','2','3','4','5','6','7','8','9','*','0','#','+'].map((k, idx) => (
+                      {['1','2','3','4','5','6','7','8','9','*','0','#','+'].map((k) => (
                         <button
                           key={k}
                           onClick={() => handleKeyClick(k)}
@@ -1043,28 +1013,6 @@
                       <i className="fa-solid fa-phone text-lg"></i>
                       <span>LANCER L'APPEL (R.504)</span>
                     </button>
-                  </div>
-
-                  {/* System & Dev Status Panel */}
-                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 text-xs">
-                    <h3 className="font-bold text-slate-300 uppercase tracking-wider mb-3 flex items-center gap-2">
-                      <i className="fa-solid fa-code-branch text-amber-400"></i>
-                      <span>Environnement & Registre Git</span>
-                    </h3>
-                    <div className="space-y-2 font-mono-code text-slate-400">
-                      <div className="flex justify-between py-1 border-b border-slate-800">
-                        <span>Version logicielle:</span>
-                        <span className="text-sky-400 font-bold">V.{version.major}.{version.feature}.{version.patch}</span>
-                      </div>
-                      <div className="flex justify-between py-1 border-b border-slate-800">
-                        <span>Branche Git active:</span>
-                        <span className="text-amber-300">{envBadgeConfig[environment].branch}</span>
-                      </div>
-                      <div className="flex justify-between py-1">
-                        <span>Statut API Téléphonie:</span>
-                        <span className="text-emerald-400">● Opérationnel (Mock R.504)</span>
-                      </div>
-                    </div>
                   </div>
 
                 </div>
@@ -1331,9 +1279,7 @@
                 <span>Spécification Téléphonie R.504 - Application certifiée conforme.</span>
               </div>
               <div className="flex items-center gap-4 text-[11px] font-mono-code">
-                <span>Dev / Uat / Main Branches Sync</span>
-                <span>•</span>
-                <span>V.{version.major}.{version.feature}.{version.patch}</span>
+                <span>{version.major}.{version.feature}.{version.patch}</span>
               </div>
             </div>
           </footer>
