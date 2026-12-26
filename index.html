@@ -192,7 +192,7 @@
     // --- COMPOSANT PRINCIPAL ---
     function App() {
       // 1. Versionning & Environnement (R.504) - Format V.X.Y.Z
-      const [version] = useState({ major: 1, feature: 0, patch: 0 }); // V.1.0.0
+      const [version] = useState({ major: 1, feature: 1, patch: 0 }); // V.1.1.0
       const [environment, setEnvironment] = useState('dev'); // 'dev' | 'uat' | 'main'
       
       // Mode d'affichage Interface
@@ -429,8 +429,8 @@
 
       // Config de style selon l'environnement Git
       const envBadgeConfig = {
-        dev: { name: 'ENV: DEV', branch: 'dev/R504-v1.0.0', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
-        uat: { name: 'ENV: UAT', branch: 'uat/v1.0.0-rc', color: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' },
+        dev: { name: 'ENV: DEV', branch: 'dev/v1.1.0', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
+        uat: { name: 'ENV: UAT', branch: 'uat/v1.1.0', color: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' },
         main: { name: 'ENV: MAIN (PROD)', branch: 'main', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' }
       };
 
